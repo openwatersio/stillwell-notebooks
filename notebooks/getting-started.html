@@ -47,7 +47,7 @@
   </script>
   <script type="application/sql" database="duckdb" output="stats" hidden pinned>
     SET VARIABLE files = (
-      SELECT list(DISTINCT 'https://stillwell.openwaters.io/stations/years/' || source || '.parquet')
+      SELECT list(DISTINCT 'https://stillwell.openwaters.io/' || source || '/inventory.parquet')
       FROM 'https://stillwell.openwaters.io/stations.parquet'
       WHERE first IS NOT NULL
     );
@@ -142,14 +142,14 @@
 
     ## Check which years are available
 
-    Before reading observations, check which files exist. Each source has an inventory at `stations/years/<source>.parquet`. It lists observation files and counts their values by quality flag. Here are Hoek van Holland's entries from 2020 onward:
+    Before reading observations, check which files exist. Each source has an inventory at `<source>/inventory.parquet`. It lists observation files and counts their values by quality flag. Here are Hoek van Holland's entries from 2020 onward:
       </script>
   <script type="module">
     table(years)
   </script>
   <script type="application/sql" database="duckdb" output="years" hidden pinned>
     SELECT year, hours, good, interpolated, preliminary, suspect + bad AS flagged
-    FROM 'https://stillwell.openwaters.io/stations/years/rws.parquet'
+    FROM 'https://stillwell.openwaters.io/rws/inventory.parquet'
     WHERE id = 'rws/hoekvanholland' AND year >= 2020
     ORDER BY year
   </script>
@@ -173,11 +173,11 @@
 
     ## Read observed water levels
 
-    A year's file is at `obs/<id>/<year>.parquet`. Read one year, leaving out values flagged suspect or bad. Each row is one measurement with its `time`, `level_m`, `flag` and `datum`. This query sums up each day's lowest and highest level:
+    A year's file is at `<id>/levels/<epoch>/<year>.parquet`, where `<epoch>` is the number of the station's datum period, 1 for most stations. Read one year, leaving out values flagged suspect or bad. Each row is one measurement with its `time`, `level_m`, `flag` and `datum`. This query sums up each day's lowest and highest level:
       </script>
   <script type="application/sql" database="duckdb" output="levels" hidden pinned>
     SELECT time::DATE AS day, min(level_m) AS low_m, max(level_m) AS high_m, count(*) AS "values"
-    FROM 'https://stillwell.openwaters.io/obs/rws/hoekvanholland/2025.parquet'
+    FROM 'https://stillwell.openwaters.io/rws/hoekvanholland/levels/1/2025.parquet'
     WHERE flag <= 2
     GROUP BY day ORDER BY day
   </script>
@@ -203,15 +203,15 @@
 
     ### Read several years
 
-    To read several years, list their files and pass the list to `read_parquet`. The server can't list a folder, so a wildcard such as `obs/rws/hoekvanholland/*.parquet` doesn't work. Build the list from the years list instead, which also means you never ask for a year that doesn't exist:
+    To read several years, list their files and pass the list to `read_parquet`. The server can't list a folder, so a wildcard such as `rws/hoekvanholland/levels/1/*.parquet` doesn't work. Build the list from the inventory's `path` column instead, which also means you never ask for a year that doesn't exist:
       </script>
   <script type="module">
     table(fiveYears)
   </script>
   <script type="application/sql" database="duckdb" output="fiveYears" hidden pinned>
     SET VARIABLE files = (
-      SELECT list('https://stillwell.openwaters.io/obs/' || id || '/' || year || '.parquet' ORDER BY year)
-      FROM 'https://stillwell.openwaters.io/stations/years/rws.parquet'
+      SELECT list('https://stillwell.openwaters.io/' || path ORDER BY year)
+      FROM 'https://stillwell.openwaters.io/rws/inventory.parquet'
       WHERE id = 'rws/hoekvanholland' AND epoch = 1 AND year BETWEEN 2021 AND 2025
     );
     SELECT year(time) AS year, count(*) AS "values", round(avg(level_m), 3) AS mean_m,
@@ -236,7 +236,7 @@
     SELECT l.time::TIMESTAMP AS time, l.level_m AS nap_m,
       round(l.level_m + s.datums['MSL'], 3) AS msl_m,
       round(l.level_m + s.datums['LAT'], 3) AS lat_m
-    FROM 'https://stillwell.openwaters.io/obs/rws/hoekvanholland/2025.parquet' l,
+    FROM 'https://stillwell.openwaters.io/rws/hoekvanholland/levels/1/2025.parquet' l,
       'https://stillwell.openwaters.io/stations.parquet' s
     WHERE s.id = 'rws/hoekvanholland' AND l.flag <= 2
     ORDER BY l.time LIMIT 5
@@ -266,8 +266,8 @@
   <script type="application/sql" database="duckdb" output="surgeDays" hidden pinned>
     SELECT o.time::DATE AS day, round(max(o.level_m - p.level_m), 2) AS surge_m,
       max(o.level_m) AS highest_m
-    FROM 'https://stillwell.openwaters.io/obs/rws/hoekvanholland/2025.parquet' o
-    JOIN 'https://stillwell.openwaters.io/predictions/rws/hoekvanholland/2025.parquet' p USING (time)
+    FROM 'https://stillwell.openwaters.io/rws/hoekvanholland/levels/1/2025.parquet' o
+    JOIN 'https://stillwell.openwaters.io/rws/hoekvanholland/predictions/1/2025.parquet' p USING (time)
     WHERE o.flag <= 2
     GROUP BY day ORDER BY surge_m DESC, day LIMIT 3
   </script>
@@ -277,14 +277,14 @@
   <script type="application/sql" database="duckdb" output="surge" hidden pinned>
     WITH top AS (
       SELECT o.time::DATE AS day
-      FROM 'https://stillwell.openwaters.io/obs/rws/hoekvanholland/2025.parquet' o
-      JOIN 'https://stillwell.openwaters.io/predictions/rws/hoekvanholland/2025.parquet' p USING (time)
+      FROM 'https://stillwell.openwaters.io/rws/hoekvanholland/levels/1/2025.parquet' o
+      JOIN 'https://stillwell.openwaters.io/rws/hoekvanholland/predictions/1/2025.parquet' p USING (time)
       WHERE o.flag <= 2
       GROUP BY day ORDER BY round(max(o.level_m - p.level_m), 2) DESC, day LIMIT 1
     )
     SELECT o.time::TIMESTAMP AS time, o.level_m AS measured_m, p.level_m AS predicted_m
-    FROM 'https://stillwell.openwaters.io/obs/rws/hoekvanholland/2025.parquet' o
-    JOIN 'https://stillwell.openwaters.io/predictions/rws/hoekvanholland/2025.parquet' p USING (time), top
+    FROM 'https://stillwell.openwaters.io/rws/hoekvanholland/levels/1/2025.parquet' o
+    JOIN 'https://stillwell.openwaters.io/rws/hoekvanholland/predictions/1/2025.parquet' p USING (time), top
     WHERE o.flag <= 2 AND o.time >= top.day - INTERVAL 1 DAY AND o.time < top.day + INTERVAL 2 DAY
     ORDER BY o.time
   </script>
@@ -313,8 +313,8 @@
   </script>
   <script type="application/sql" database="duckdb" output="months" hidden pinned>
     SET VARIABLE files = (
-      SELECT list('https://stillwell.openwaters.io/obs/' || id || '/' || year || '.parquet' ORDER BY year)
-      FROM 'https://stillwell.openwaters.io/stations/years/rws.parquet'
+      SELECT list('https://stillwell.openwaters.io/' || path ORDER BY year)
+      FROM 'https://stillwell.openwaters.io/rws/inventory.parquet'
       WHERE id = 'rws/hoekvanholland' AND epoch = 1 AND year >= year(current_date) - 10
     );
     SELECT month(time) AS month,
